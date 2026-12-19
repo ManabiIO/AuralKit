@@ -13,14 +13,14 @@ struct SpeechDetectorLifecycleTests {
             fixture.sources.append(source)
             fixture.session.configureVoiceActivation(reportResults: true)
             let old = try fixture.monitor(HeldDetectorResults(source: source))
-            try await fixture.waitUntil { await source.isWaiting }
+            try await awaitResult(timeout: 2) { try await source.waitForConsumer() }
             fixture.session.disableVoiceActivation()
             fixture.session.configureVoiceActivation(reportResults: true)
             let (results, continuation) = fixture.results()
             _ = try fixture.monitor(results)
             let currentID = try #require(fixture.session.speechDetectorMonitorID)
             continuation.yield(true)
-            try await fixture.waitUntil { fixture.values == [true] }
+            try await fixture.expectResult(true)
             await source.send(false)
             await old.value
             #expect(fixture.values == [true])
@@ -40,14 +40,14 @@ struct SpeechDetectorLifecycleTests {
             let source = HeldDetectorSource()
             fixture.sources.append(source)
             let old = try fixture.monitor(HeldDetectorResults(source: source))
-            try await fixture.waitUntil { await source.isWaiting }
+            try await awaitResult(timeout: 2) { try await source.waitForConsumer() }
             fixture.session.disableVoiceActivation()
             fixture.session.configureVoiceActivation(reportResults: true)
             let (results, input) = fixture.results()
             _ = try fixture.monitor(results)
             let currentID = try #require(fixture.session.speechDetectorMonitorID)
             input.yield(false)
-            try await fixture.waitUntil { fixture.values == [false] }
+            try await fixture.expectResult(false)
             if failed { await source.fail() } else { await source.finish() }
             await old.value
             #expect(!fixture.session.isSpeechDetected)
@@ -67,7 +67,7 @@ struct SpeechDetectorLifecycleTests {
             let (results, input) = fixture.results()
             let task = try fixture.monitor(results)
             input.yield(false)
-            try await fixture.waitUntil { fixture.values == [false] }
+            try await fixture.expectResult(false)
             #expect(!fixture.session.isSpeechDetected)
             if failed { input.finish(throwing: DetectorTestError.failed) } else { input.finish() }
             await task.value
@@ -97,30 +97,35 @@ private enum DetectorTestError: Error {
 private actor HeldDetectorSource {
     private var continuation: CheckedContinuation<Bool?, Error>?
     private var finished = false
-    private(set) var isWaiting = false
+    private let entered = AsyncStream<Void>.makeStream()
+
+    func waitForConsumer() async throws {
+        var iterator = entered.stream.makeAsyncIterator()
+        guard await iterator.next() != nil else { throw CancellationError() }
+    }
 
     func next() async throws -> Bool? {
         guard !finished else { return nil }
-        isWaiting = true
-        return try await withCheckedThrowingContinuation { continuation = $0 }
+        return try await withCheckedThrowingContinuation {
+            continuation = $0
+            entered.continuation.yield(())
+            entered.continuation.finish()
+        }
     }
 
     func send(_ value: Bool) {
-        isWaiting = false
         continuation?.resume(returning: value)
         continuation = nil
     }
 
     func fail() {
         finished = true
-        isWaiting = false
         continuation?.resume(throwing: DetectorTestError.failed)
         continuation = nil
     }
 
     func finish() {
         finished = true
-        isWaiting = false
         continuation?.resume(returning: nil)
         continuation = nil
     }
@@ -148,6 +153,7 @@ private struct HeldDetectorResults: AsyncSequence, Sendable {
 private final class DetectorFixture {
     let session = SpeechSession()
     var values: [Bool] = []
+    private let received = AsyncStream<Void>.makeStream()
     var sources: [HeldDetectorSource] = []
     private var tasks: [Task<Void, Never>] = []
     private var inputs: [AsyncThrowingStream<Bool, Error>.Continuation] = []
@@ -166,22 +172,24 @@ private final class DetectorFixture {
         session.monitorSpeechDetectorResults(results) { [unowned self] detected in
             values.append(detected)
             session.isSpeechDetected = detected
+            received.continuation.yield(())
         }
         let task = try #require(session.speechDetectorResultsTask)
         tasks.append(task)
         return task
     }
 
-    func waitUntil(_ predicate: @MainActor () async -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-        while !(await predicate()) {
-            guard ContinuousClock.now < deadline else { throw TestTimeoutError.timedOut(seconds: 2) }
-            try await Task.sleep(for: .milliseconds(1))
+    func expectResult(_ expected: Bool) async throws {
+        try await awaitResult(timeout: 2) {
+            var iterator = self.received.stream.makeAsyncIterator()
+            guard await iterator.next() != nil else { throw CancellationError() }
         }
+        try #require(values == [expected])
     }
 
     func cleanup() async {
         session.disableVoiceActivation()
+        received.continuation.finish()
         for source in sources { await source.finish() }
         inputs.forEach { $0.finish() }
         tasks.forEach { $0.cancel() }
