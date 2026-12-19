@@ -12,6 +12,7 @@ actor GatedVocabularyCompiler: CustomVocabularyCompiling {
     private let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent("vocabulary-ownership-\(UUID().uuidString)", isDirectory: true)
     private var pending: [String: CheckedContinuation<Void, Never>] = [:]
+    private var entryWaiters: [String: [UUID: AsyncStream<Void>.Continuation]] = [:]
     private(set) var callCount = 0
     private var releasedAll = false
 
@@ -21,7 +22,15 @@ actor GatedVocabularyCompiler: CustomVocabularyCompiling {
         let output = directory.appendingPathComponent("\(key)-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         if !releasedAll {
-            await withCheckedContinuation { pending[descriptor.identifier] = $0 }
+            await withCheckedContinuation { continuation in
+                pending[descriptor.identifier] = continuation
+                if let waiters = entryWaiters.removeValue(forKey: descriptor.identifier) {
+                    for waiter in waiters.values {
+                        waiter.yield(())
+                        waiter.finish()
+                    }
+                }
+            }
         }
         if descriptor.identifier == "failed" {
             try? FileManager.default.removeItem(at: output)
@@ -39,12 +48,29 @@ actor GatedVocabularyCompiler: CustomVocabularyCompiling {
         )
     }
 
-    func hasEntered(_ identifier: String) -> Bool { pending[identifier] != nil }
+    func waitForEntry(_ identifier: String) async throws {
+        if pending[identifier] != nil { return }
+        guard !releasedAll else { throw CancellationError() }
+        let key = UUID()
+        let (stream, continuation) = AsyncStream<Void>.makeStream()
+        entryWaiters[identifier, default: [:]][key] = continuation
+        defer {
+            entryWaiters[identifier]?[key] = nil
+            if entryWaiters[identifier]?.isEmpty == true { entryWaiters[identifier] = nil }
+            continuation.finish()
+        }
+        var iterator = stream.makeAsyncIterator()
+        guard await iterator.next() != nil else { throw CancellationError() }
+    }
 
     func release(_ identifier: String) { pending.removeValue(forKey: identifier)?.resume() }
 
     func releaseAll() {
         releasedAll = true
+        for waiters in entryWaiters.values {
+            for waiter in waiters.values { waiter.finish() }
+        }
+        entryWaiters.removeAll()
         let continuations = Array(pending.values)
         pending.removeAll()
         continuations.forEach { $0.resume() }
@@ -142,10 +168,8 @@ final class VocabularyFixture {
     }
 
     func waitForCompilation(_ identifier: String) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-        while !(await compiler.hasEntered(identifier)) {
-            guard ContinuousClock.now < deadline else { throw TestTimeoutError.timedOut(seconds: 2) }
-            await Task.yield()
+        try await awaitResult(timeout: 2) {
+            try await self.compiler.waitForEntry(identifier)
         }
     }
 
@@ -153,7 +177,7 @@ final class VocabularyFixture {
         let deadline = ContinuousClock.now.advanced(by: .seconds(2))
         while !predicate() {
             guard ContinuousClock.now < deadline else { throw TestTimeoutError.timedOut(seconds: 2) }
-            await Task.yield()
+            try await Task.sleep(for: .milliseconds(1))
         }
     }
 

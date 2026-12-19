@@ -176,7 +176,7 @@ private final class DetectorFixture {
         let deadline = ContinuousClock.now.advanced(by: .seconds(2))
         while !(await predicate()) {
             guard ContinuousClock.now < deadline else { throw TestTimeoutError.timedOut(seconds: 2) }
-            await Task.yield()
+            try await Task.sleep(for: .milliseconds(1))
         }
     }
 
