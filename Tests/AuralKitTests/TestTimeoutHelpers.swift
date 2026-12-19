@@ -23,11 +23,17 @@ func awaitResult<T: Sendable>(
     // not cancel those tasks. Structured scope exit joins both children.
     return try await withThrowingTaskGroup(of: T.self) { group in
         defer { group.cancelAll() }
-        group.addTask {
-            try await operation()
+        // Concurrent suites can occupy MainActor before the operation ever
+        // starts. Measure its timeout from entry, excluding that queue delay.
+        let started = AsyncStream<Void>.makeStream()
+        let run: @MainActor @Sendable () async throws -> T = {
+            started.continuation.finish()
+            return try await operation()
         }
+        group.addTask { try await run() }
 
         group.addTask {
+            for await _ in started.stream {}
             try await Task.sleep(nanoseconds: nanoseconds)
             throw TestTimeoutError.timedOut(seconds: seconds)
         }
