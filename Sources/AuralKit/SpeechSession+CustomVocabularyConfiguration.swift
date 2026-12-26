@@ -171,7 +171,11 @@ extension SpeechSession {
         }
         run.setupTask = Task { @MainActor in
             do {
-                try await preparation.value
+                try await withTaskCancellationHandler {
+                    try await preparation.value
+                } onCancel: {
+                    preparation.cancel()
+                }
                 try self.requireCurrentLiveTranscription(run)
                 await self.startDictationPipeline(
                     run: run, with: newContinuation, contextualStrings: contextualStrings

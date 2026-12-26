@@ -369,4 +369,29 @@ extension SpeechSessionLifecycleTests {
         #expect(session.status == .idle)
         #expect(session.streamingMode == .inactive)
     }
+
+    @Test("statusStream registers synchronously and removes continuation on cancellation")
+    @MainActor
+    func statusStreamRegistersSynchronouslyAndCleansUp() async {
+        guard #available(iOS 26.0, macOS 26.0, *) else { return }
+        let session = SpeechSession()
+        let stream = session.statusStream
+        #expect(session.statusContinuations.count == 1)
+
+        session.setStatus(.preparing)
+        var received: [SpeechSession.Status] = []
+        let consumer = Task {
+            for await status in stream {
+                received.append(status)
+                if received.count == 2 { break }
+            }
+        }
+        await consumer.value
+        #expect(received == [.idle, .preparing])
+
+        // Allow onTermination cleanup task to execute.
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(session.statusContinuations.isEmpty)
+    }
 }
