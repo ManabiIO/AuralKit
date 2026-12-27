@@ -375,23 +375,33 @@ extension SpeechSessionLifecycleTests {
     func statusStreamRegistersSynchronouslyAndCleansUp() async {
         guard #available(iOS 26.0, macOS 26.0, *) else { return }
         let session = SpeechSession()
-        let stream = session.statusStream
+        var stream: AsyncStream<SpeechSession.Status>? = session.statusStream
         #expect(session.statusContinuations.count == 1)
 
         session.setStatus(.preparing)
         var received: [SpeechSession.Status] = []
+        let (twoReceived, signalTwoReceived) = AsyncStream<Void>.makeStream()
+        let activeStream = stream!
         let consumer = Task {
-            for await status in stream {
+            for await status in activeStream {
                 received.append(status)
-                if received.count == 2 { break }
+                if received.count == 2 {
+                    signalTwoReceived.finish()
+                }
             }
         }
-        await consumer.value
+        for await _ in twoReceived {}
         #expect(received == [.idle, .preparing])
 
-        // Allow onTermination cleanup task to execute.
-        await Task.yield()
-        try? await Task.sleep(for: .milliseconds(20))
+        consumer.cancel()
+        stream = nil
+        await consumer.value
+
+        var waitedMilliseconds = 0
+        while !session.statusContinuations.isEmpty && waitedMilliseconds < 500 {
+            try? await Task.sleep(for: .milliseconds(10))
+            waitedMilliseconds += 10
+        }
         #expect(session.statusContinuations.isEmpty)
     }
 }
