@@ -86,16 +86,25 @@ private protocol ScreenCaptureAudioConversion {
     func discard()
 }
 
+func validatedScreenCaptureFrameCount(_ sampleCount: CMItemCount) throws -> AVAudioFrameCount {
+    guard sampleCount >= 0, let frameCount = AVAudioFrameCount(exactly: sampleCount) else {
+        throw SpeechSessionError.conversionBufferCreationFailed
+    }
+    return frameCount
+}
+
 private func copyPCMBuffer(_ sample: CMSampleBuffer, format: AVAudioFormat) throws -> AVAudioPCMBuffer {
-    let frameCount = AVAudioFrameCount(sample.numSamples)
+    let frameCount = try validatedScreenCaptureFrameCount(sample.numSamples)
     guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) else {
         throw SpeechSessionError.conversionBufferCreationFailed
     }
     buffer.frameLength = frameCount
-    do {
-        try sample.copyPCMData(fromRange: 0..<sample.numSamples, into: buffer.mutableAudioBufferList)
-    } catch {
-        throw SpeechSessionError.screenCaptureFailed(error)
+    if sample.numSamples > 0 {
+        do {
+            try sample.copyPCMData(fromRange: 0..<sample.numSamples, into: buffer.mutableAudioBufferList)
+        } catch {
+            throw SpeechSessionError.screenCaptureFailed(error)
+        }
     }
     return buffer
 }

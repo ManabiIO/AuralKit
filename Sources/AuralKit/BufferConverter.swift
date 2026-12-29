@@ -5,9 +5,27 @@
 class BufferConverter: @unchecked Sendable {
     private var converter: AVAudioConverter?
 
+    static func outputFrameCapacity(
+        inputFrameLength: AVAudioFrameCount,
+        inputSampleRate: Double,
+        outputSampleRate: Double
+    ) throws -> AVAudioFrameCount {
+        guard inputSampleRate.isFinite, inputSampleRate > 0,
+              outputSampleRate.isFinite, outputSampleRate > 0 else {
+            throw SpeechSessionError.conversionBufferCreationFailed
+        }
+        let sampleRateRatio = outputSampleRate / inputSampleRate
+        let scaled = (Double(inputFrameLength) * sampleRateRatio).rounded(.up)
+        guard scaled.isFinite, scaled >= 0, scaled <= Double(AVAudioFrameCount.max) else {
+            throw SpeechSessionError.conversionBufferCreationFailed
+        }
+        return AVAudioFrameCount(scaled)
+    }
+
     func convertBuffer(_ buffer: AVAudioPCMBuffer, to format: AVAudioFormat) throws -> AVAudioPCMBuffer {
         let inputFormat = buffer.format
         guard inputFormat != format else {
+            converter = nil
             return buffer
         }
 
@@ -24,9 +42,11 @@ class BufferConverter: @unchecked Sendable {
             throw SpeechSessionError.bufferConverterCreationFailed
         }
 
-        let sampleRateRatio = converter.outputFormat.sampleRate / converter.inputFormat.sampleRate
-        let scaledInputFrameLength = Double(buffer.frameLength) * sampleRateRatio
-        let frameCapacity = AVAudioFrameCount(scaledInputFrameLength.rounded(.up))
+        let frameCapacity = try Self.outputFrameCapacity(
+            inputFrameLength: buffer.frameLength,
+            inputSampleRate: converter.inputFormat.sampleRate,
+            outputSampleRate: converter.outputFormat.sampleRate
+        )
         guard let conversionBuffer = AVAudioPCMBuffer(
             pcmFormat: converter.outputFormat,
             frameCapacity: frameCapacity
