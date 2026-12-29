@@ -120,8 +120,14 @@ private struct LegacyScreenCaptureAudioConversion: ScreenCaptureAudioConversion 
         return [AnalyzerInput(buffer: converted)]
     }
 
-    func flush() -> [AnalyzerInput] { [] }
-    func discard() {}
+    func flush() -> [AnalyzerInput] {
+        converter.reset()
+        return []
+    }
+
+    func discard() {
+        converter.reset()
+    }
 }
 
 #if compiler(>=6.4)

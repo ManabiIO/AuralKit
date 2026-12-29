@@ -10,6 +10,24 @@ extension SpeechSession {
 
     // MARK: - Audio Streaming
 
+    static func validatedMicrophoneTapFormat(_ format: AVAudioFormat) throws -> AVAudioFormat {
+        guard format.sampleRate.isFinite, format.sampleRate > 0, format.channelCount > 0 else {
+            throw SpeechSessionError.invalidAudioDataType
+        }
+        return format
+    }
+
+    static func nativeTapBufferSize(forSampleRate sampleRate: Double) throws -> AVAudioFrameCount {
+        guard sampleRate.isFinite, sampleRate > 0 else {
+            throw SpeechSessionError.invalidAudioDataType
+        }
+        let scaled = (sampleRate / 10).rounded(.up)
+        guard scaled.isFinite, scaled >= 1, scaled <= Double(AVAudioFrameCount.max) else {
+            throw SpeechSessionError.invalidAudioDataType
+        }
+        return AVAudioFrameCount(scaled)
+    }
+
     func startAudioStreaming() throws {
         guard !isAudioStreaming else {
             throw SpeechSessionError.recognitionStreamSetupFailed
@@ -31,8 +49,14 @@ extension SpeechSession {
 
         try installMicrophoneTap()
 
-        audioEngine.prepare()
-        try audioEngine.start()
+        do {
+            audioEngine.prepare()
+            try audioEngine.start()
+        } catch {
+            audioEngine.inputNode.removeTap(onBus: 0)
+            closeMicrophoneInput()
+            throw error
+        }
         isAudioStreaming = true
         if Self.shouldLog(.debug) {
             Self.logger.debug("Audio streaming started")
@@ -42,13 +66,10 @@ extension SpeechSession {
     private func installMicrophoneTap() throws {
         let inputNode = audioEngine.inputNode
         inputNode.removeTap(onBus: 0)
-        let inputFormat = inputNode.outputFormat(forBus: 0)
+        let inputFormat = try Self.validatedMicrophoneTapFormat(inputNode.outputFormat(forBus: 0))
 #if swift(>=6.4)
         if #available(iOS 27.0, macOS 27.0, *) {
-            guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
-                throw SpeechSessionError.invalidAudioDataType
-            }
-            let bufferSize = AVAudioFrameCount((inputFormat.sampleRate / 10).rounded(.up))
+            let bufferSize = try Self.nativeTapBufferSize(forSampleRate: inputFormat.sampleRate)
             let processBuffer = try makeAudioTapHandler(ownsTapBuffer: true)
             try inputNode.installAudioTap(onBus: 0, bufferSize: bufferSize, format: inputFormat) { buffer, _ in
                 guard buffer.frameLength > 0 else { return }
@@ -176,6 +197,9 @@ extension SpeechSession {
                     "Failed to reset audio engine after route change: \(error.localizedDescription, privacy: .public)"
                 )
             }
+            if let run = liveTranscription, !run.retired, !run.finishing {
+                await retireLiveTranscription(run, error: error)?.value
+            }
         }
 
         publishCurrentAudioInputInfo()
@@ -258,6 +282,9 @@ extension SpeechSession {
                     "Failed to reset audio engine after configuration change: \(desc, privacy: .public)"
                 )
             }
+            if let run = liveTranscription, !run.retired, !run.finishing {
+                await retireLiveTranscription(run, error: error)?.value
+            }
         }
 
         publishCurrentAudioInputInfo()
@@ -338,6 +365,7 @@ extension SpeechSession {
             return
         }
 
+        closeMicrophoneInput()
         if wasStreaming {
             audioEngine.inputNode.removeTap(onBus: 0)
         }

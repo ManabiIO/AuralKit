@@ -5,6 +5,10 @@
 class BufferConverter: @unchecked Sendable {
     private var converter: AVAudioConverter?
 
+    func reset() {
+        converter = nil
+    }
+
     static func outputFrameCapacity(
         inputFrameLength: AVAudioFrameCount,
         inputSampleRate: Double,

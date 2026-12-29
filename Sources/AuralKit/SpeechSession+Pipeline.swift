@@ -185,6 +185,7 @@ extension SpeechSession {
         // until that task can no longer use the detached analyzer.
         await inputTask?.value
         await finishTask?.value
+        await audioProcessingActor.reset()
         await modelManager.releaseLocales()
 
         if publishIdle { setStatus(.idle) }

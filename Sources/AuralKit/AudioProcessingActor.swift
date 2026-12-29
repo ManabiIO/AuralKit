@@ -6,6 +6,11 @@ actor AudioProcessingActor {
     private var converter = BufferConverter()
     private var inputFormat: AVAudioFormat?
 
+    func reset() {
+        converter = BufferConverter()
+        inputFormat = nil
+    }
+
     func convertBuffer(
         from buffer: SpeechSession.SendablePCMBuffer,
         analyzerFormat: AVAudioFormat
