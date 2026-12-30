@@ -61,10 +61,24 @@ final class ScreenCaptureAudioProcessor: @unchecked Sendable {
         dispatchPrecondition(condition: .onQueue(queue))
         guard activeStream == stream, sample.isValid, sample.numSamples > 0,
               sample.dataReadiness == .ready,
-              let description = sample.formatDescription?.audioStreamBasicDescription,
+              let formatDescription = sample.formatDescription,
+              let description = formatDescription.audioStreamBasicDescription,
               description.mFormatID == kAudioFormatLinearPCM else { return }
         var sourceDescription = description
-        guard let format = AVAudioFormat(streamDescription: &sourceDescription) else { return }
+        var layoutSize = 0
+        let channelLayout: AVAudioChannelLayout?
+        if let layoutPointer = CMAudioFormatDescriptionGetChannelLayout(formatDescription, sizeOut: &layoutSize) {
+            channelLayout = AVAudioChannelLayout(layout: layoutPointer)
+        } else if sourceDescription.mChannelsPerFrame > 2 {
+            channelLayout = AVAudioChannelLayout(
+                layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | sourceDescription.mChannelsPerFrame
+            )
+        } else {
+            channelLayout = nil
+        }
+        guard let format = channelLayout.flatMap({
+            AVAudioFormat(streamDescription: &sourceDescription, channelLayout: $0)
+        }) ?? AVAudioFormat(streamDescription: &sourceDescription) else { return }
         do {
             try yield(conversion.convert(sample, format: format))
         } catch {

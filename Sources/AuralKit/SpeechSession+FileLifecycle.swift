@@ -148,6 +148,8 @@ extension SpeechSession {
             await run.setupTask?.value
             run.ingestionTask?.cancel()
             run.recognizerTask?.cancel()
+            let detectorTask = self.speechDetectorResultsTask
+            detectorTask?.cancel()
             guard self.fileTranscription === run else { return }
             // Finalization ends the result sequence before joining its reader;
             // do not assume an arbitrary result iterator wakes on cancellation.
@@ -157,6 +159,8 @@ extension SpeechSession {
                 cancelRecognizer: true, publishIdle: false, inputTask: run.ingestionTask
             )
             await run.recognizerTask?.value
+            await detectorTask?.value
+            guard self.fileTranscription === run else { return }
             self.fileTranscriptionHooks = nil
             self.setStatus(.idle)
             await self.finishStream(error: run.cancellationRequested ? CancellationError() : error)

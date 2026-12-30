@@ -46,6 +46,17 @@ class BufferConverter: @unchecked Sendable {
             throw SpeechSessionError.bufferConverterCreationFailed
         }
 
+        if buffer.frameLength == 0 {
+            guard let emptyBuffer = AVAudioPCMBuffer(
+                pcmFormat: converter.outputFormat,
+                frameCapacity: 0
+            ) else {
+                throw SpeechSessionError.conversionBufferCreationFailed
+            }
+            emptyBuffer.frameLength = 0
+            return emptyBuffer
+        }
+
         let frameCapacity = try Self.outputFrameCapacity(
             inputFrameLength: buffer.frameLength,
             inputSampleRate: converter.inputFormat.sampleRate,

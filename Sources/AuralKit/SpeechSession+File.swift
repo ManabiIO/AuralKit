@@ -31,17 +31,20 @@ public struct FileTranscriptionOptions {
 
     private static func prepareAllowedDirectories(_ directories: [URL]?) -> [URL] {
         let fileManager = FileManager.default
-        var resolved = directories?.filter(\.isFileURL) ?? []
-
-        if resolved.isEmpty {
-            resolved.append(contentsOf: fileManager.urls(for: .documentDirectory, in: .userDomainMask))
-            resolved.append(contentsOf: fileManager.urls(for: .cachesDirectory, in: .userDomainMask))
-            resolved.append(contentsOf: fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask))
-            resolved.append(fileManager.temporaryDirectory)
-            resolved.append(URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true))
+        let resolved: [URL]
+        if let directories {
+            resolved = directories.filter(\.isFileURL)
+        } else {
+            var defaults: [URL] = []
+            defaults.append(contentsOf: fileManager.urls(for: .documentDirectory, in: .userDomainMask))
+            defaults.append(contentsOf: fileManager.urls(for: .cachesDirectory, in: .userDomainMask))
+            defaults.append(contentsOf: fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask))
+            defaults.append(fileManager.temporaryDirectory)
+            defaults.append(URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true))
             #if os(macOS)
-            resolved.append(fileManager.homeDirectoryForCurrentUser)
+            defaults.append(fileManager.homeDirectoryForCurrentUser)
             #endif
+            resolved = defaults
         }
 
         var unique: [String: URL] = [:]

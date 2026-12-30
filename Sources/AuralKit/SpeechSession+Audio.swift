@@ -80,6 +80,7 @@ extension SpeechSession {
 #endif
         let processBuffer = try makeAudioTapHandler()
         inputNode.installTap(onBus: 0, bufferSize: Self.microphoneTapBufferSize, format: inputFormat) { buffer, _ in
+            guard buffer.frameLength > 0 else { return }
             processBuffer(buffer)
         }
     }

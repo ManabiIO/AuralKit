@@ -24,7 +24,7 @@ final class MicrophoneAudioIngress: @unchecked Sendable {
 
     func receive(_ buffer: AVAudioPCMBuffer, ownsBuffer: Bool = false) {
         queue.sync {
-            guard let deliver else { return }
+            guard let deliver, buffer.frameLength > 0 else { return }
             do {
                 let converted = try converter.convertBuffer(buffer, to: format)
                 if converted === buffer, !ownsBuffer {
